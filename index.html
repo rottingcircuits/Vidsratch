@@ -30,7 +30,7 @@ button[aria-pressed=true]{background:var(--hot);color:#1d0b0f;border-color:var(-
 .k{display:grid;grid-template-columns:minmax(0,1fr) 76px;align-items:center;padding:4px 0}
 .k label{font-size:15px}.k label b{font-weight:600}.k label span{color:var(--dim)}
 .k input{width:100%;height:44px;accent-color:var(--hot);margin:0}
-.k:has(#s-damage){grid-template-columns:minmax(0,1fr)}
+.k:has(#s-damage),.k:has(#s-jag){grid-template-columns:minmax(0,1fr)}
 .k button{grid-row:1/3;grid-column:2;margin-left:10px;padding:4px;justify-content:center;font-size:14px}
 #tip{position:fixed;top:calc(12px + env(safe-area-inset-top));right:12px;background:#140c0fe6;padding:8px 12px}
 #corner{position:fixed;top:0;right:0;width:90px;height:90px;background:none;border:0;opacity:0}
@@ -63,13 +63,14 @@ const K=[
  ['tear','AMOUNT','bend: the picture curves sideways',18,.6],
  ['melt','LFO','magnet: warps and stains the tube',22,.5],
  ['rot','LFO MOD','colour: phase drifts and overloads',23,.5],
+ ['jag','Edge','fluid to jagged (touch)',null,.85],
  ['damage','Master','damage: scales everything (touch)',null,.8]];
 const M={},cc={},tgt={};let learn=null;
 K.forEach(([id,,,n,d])=>{M[id]=tgt[id]=d;cc[id]=n});
 let opt={ghost:true,jump:true,gate:false};
 try{const s=JSON.parse(localStorage.getItem('wrecker1'));if(s){K.forEach(([i])=>{if(s.v===2&&s.t&&isFinite(s.t[i]))M[i]=tgt[i]=+s.t[i];if(s.c&&i in s.c)cc[i]=s.c[i]});Object.assign(opt,s.o)}}catch(e){}
 let sv;const save=()=>{clearTimeout(sv);sv=setTimeout(()=>{try{localStorage.setItem('wrecker1',JSON.stringify({v:2,t:tgt,c:cc,o:opt}))}catch(e){}},500)};
-$('k').innerHTML=K.map(([i,k,t])=>`<div class="k"><label for="s-${i}"><b>${k}</b> <span>${t}</span></label><input id="s-${i}" type="range" min="0" max="1" step=".001">${i==='damage'?'':`<button id="l-${i}" aria-label="Learn CC for ${k}"></button>`}</div>`).join('');
+$('k').innerHTML=K.map(([i,k,t])=>`<div class="k"><label for="s-${i}"><b>${k}</b> <span>${t}</span></label><input id="s-${i}" type="range" min="0" max="1" step=".001">${i==='damage'||i==='jag'?'':`<button id="l-${i}" aria-label="Learn CC for ${k}"></button>`}</div>`).join('');
 const label=()=>K.forEach(([i])=>{const b=$('l-'+i);if(b){b.textContent=learn===i?'Move it':'CC '+cc[i];b.setAttribute('aria-pressed',learn===i)}});
 K.forEach(([i])=>{const s=$('s-'+i);s.value=tgt[i];s.oninput=()=>{tgt[i]=+s.value;save()};const b=$('l-'+i);if(b)b.onclick=()=>{learn=learn===i?null:i;label()}});label();
 for(const o of ['ghost','jump','gate']){const b=$(o),d=()=>b.setAttribute('aria-pressed',opt[o]);d();b.onclick=()=>{opt[o]=!opt[o];d();save()}}
@@ -158,22 +159,29 @@ void main(){
  o=vec4(col,1);}`;
 // everything here is a continuous curve: tape timing errors, magnets and bent colour phase
 const MAIN=HD+`uniform sampler2DArray A;uniform sampler2D F;
-uniform float cur,back,fill,t,ph,E,roll,smear,mosh,drift,tear,melt,rot,asp;uniform vec3 m1,m2;const float N=${N}.;
+uniform float cur,back,fill,t,ph,E,roll,smear,mosh,drift,tear,melt,rot,asp,jag;uniform vec3 m1,m2;const float N=${N}.;
 vec3 lay(vec2 p,float b){float l=mod(floor(cur-b+.5)+N*2.,N);return texture(A,vec3(p,floor(l+.5))).rgb;}
 vec3 fr(vec2 p,float b){b=clamp(b,0.,max(fill-1.,0.));float i=floor(b);return mix(lay(p,i),lay(p,min(i+1.,max(fill-1.,0.))),b-i);}
 const mat3 Q=mat3(.299,.596,.211,.587,-.274,-.523,.114,-.322,.312);
 const mat3 QI=mat3(1.,1.,1.,.956,-.272,-1.106,.621,-.647,1.703);
 float lum(vec3 c){return dot(c,vec3(.299,.587,.114));}
+float tri(float x){return abs(fract(x/6.2832-.25)-.5)*4.-1.;}                       // a sine with corners
+float ln1(float x){float i=floor(x);return mix(h1(i),h1(i+1.),fract(x))-.5;}         // straight segments, no easing
+float snap(float x){float i=floor(x),f=fract(x);return (h1(i*3.7+5.)-.5)*2.*exp(-f*3.2);} // sync slips, then the line claws its way back
 void main(){
- vec2 p=uv;float ln=floor(uv.y*300.),y=(ln+.5)/300.,odd=mod(ln,2.)*2.-1.;
+ vec2 p=uv;float ln=floor(uv.y*300.),y=(ln+.5)/300.,odd=mod(ln,2.)*2.-1.,tf=floor(t*14.);
  // magnets: pull and twist the raster, and push the colour round
  float bloom=0.;
  for(int i=0;i<2;i++){vec3 m=i==0?m1:m2;vec2 d=(uv-m.xy)*vec2(asp,1);float R=.10+.16*melt,g=exp(-dot(d,d)/R)*melt*m.z;
-  float a=g*2.6;d=mat2(cos(a),-sin(a),sin(a),cos(a))*d*(1.-g*.75);p+=d/vec2(asp,1)+m.xy-uv;bloom+=g*(1.+.6*sin(length(d)*16.-t*2.));}
+  float a=g*mix(2.6,.9,jag);d=mat2(cos(a),-sin(a),sin(a),cos(a))*d*(1.-g*.75);vec2 mv=d/vec2(asp,1)+m.xy-uv;p+=mv*vec2(1.+jag*(.5*h1(ln+tf*3.)+.5*ln1(ln*.09+tf)),1.-.6*jag);bloom+=g*(1.+.6*sin(length(d)*16.-t*2.));}
  // bend: every line slides sideways along a smooth curve
  float k=tear*(1.+.5*E),yy=p.y;
  float S=sin(yy*5.2+ph)*.55+sin(yy*9.7-ph*1.6+t*.5)*.27+(n1(yy*4.+ph*.7+40.)-.5)*.9;
+ float J=tri(yy*7.+ph)*.38+ln1(yy*11.+ph*1.3+20.)*1.0+snap(yy*4.3+ph*.6+60.)*.62+snap(yy*13.-ph*.9+200.)*.30;
+ J+=(h1(ln*1.7+tf*7.)-.5)*(.07+.16*abs(snap(yy*4.3+ph*.6+60.)));                     // ragged edge, line by line
+ S=mix(S,J,jag);
  float dx=S*k*.62;
+ float bs=ln1(uv.y*9.+tf*1.7);dx+=jag*k*step(.30,abs(bs))*(h1(ln*2.3+tf)-.5)*.22;      // clumps of lines lose lock
  dx+=tear*.5*exp(-(1.-uv.y)*(13.-7.*E))*sin(t*2.1+ph);                 // top of frame flagging over
  dx+=(n1(ln*.21+t*23.)-.5)*(.012*tear+.05*E*tear);                       // time-base wobble
  // tracking band that crawls up the picture
@@ -203,8 +211,8 @@ void main(){
  vec3 q=clamp(QI*vec3(Y,C),0.,1.);
  // feedback: last picture dragged along the same curve, so trails bend too
  float an=.05*drift*sin(ph*.7);vec2 c=(uv-.5)*vec2(asp,1);c=mat2(cos(an),-sin(an),sin(an),cos(an))*c*(1.-.03*drift*sin(ph*.43+1.));
- vec2 fu=c/vec2(asp,1)+.5;fu.x+=S*.022*mosh*(.4+drift)+(Y-.5)*.012*mosh;fu.y+=.010*drift*sin(uv.x*6.+ph);
- vec3 pv=texture(F,fu).rgb;float ec=mosh*.9;
+ vec2 fu=c/vec2(asp,1)+.5;fu=mix(fu,uv+(fu-uv)*.3,jag);fu.x+=S*mix(.022,.06,jag)*mosh*(.4+drift)+(Y-.5)*.012*mosh*(1.-jag);fu.y+=.010*drift*sin(uv.x*6.+ph)*(1.-jag);
+ vec3 pv=texture(F,fu).rgb;float ec=mosh*mix(.9,.74,jag);
  vec3 col=mix(q,pv,ec*(.55+.42*smoothstep(-.1,.3,lum(pv)-lum(q))));
  // tape noise: snow in the band and foot, comet-shaped dropouts
  float fl=floor(t*25.),sn=h(px+fl*vec2(17.,31.));float dirt=max(bd,foot);
@@ -246,7 +254,7 @@ function capture(t){
   gl.viewport(0,0,AW,AH);P.cap.use();P.cap.i('V',1);const va=live?v.videoWidth/v.videoHeight:asp;
   P.cap.f('crop',Math.min(1,asp/va),Math.min(1,va/asp));P.cap.f('sig',live?0:1);P.cap.f('t',t);P.cap.f('asp',asp);tri();
 }
-let prev=0,acc=0,gn=0;
+let prev=0,acc=0,gn=0,nextStep=0,sh=[0,[.3,.5,1],[.7,.5,1]];
 function frame(now){
   requestAnimationFrame(frame);if(!P||gl.isContextLost())return;
   const dt=Math.min(.1,(now-prev)/1000)||0;prev=now;const t=(now/1000)%3600,pn=performance.now();
@@ -255,16 +263,17 @@ function frame(now){
   energy*=Math.exp(-dt*3.2);
   K.forEach(([i])=>M[i]+=(tgt[i]-M[i])*Math.min(1,dt*18));
   if(now-lastCap>=1000/FPS-4){lastCap=now;capture(t)}
-  phT+=dt*.35;phV+=((phT-ph)*38-phV*6.5)*dt;ph+=phV*dt;
+  phT+=dt*.35;phV+=((phT-ph)*(38+130*M.jag)-phV*(6.5+7*M.jag))*dt;ph+=phV*dt;
   for(const m of mag){m.vx+=((m.tx-m.x)*30-m.vx*5)*dt;m.vy+=((m.ty-m.y)*30-m.vy*5)*dt;m.x+=m.vx*dt;m.y+=m.vy*dt;m.z+=(m.tz-m.z)*Math.min(1,dt*5)}
   roll-=roll*Math.min(1,dt*3.4);if(Math.abs(roll)<.004)roll=0;
+  if(pn>nextStep){nextStep=pn+M.jag*(45+R()*75);sh=[ph+(R()-.5)*.22*M.jag*(.3+energy),...mag.map(m=>[m.x,m.y,m.z])]}
   let want=0;if(jam){if(pn>jam.end)jam=null;else want=caps-jam.at+jam.from+jam.len*(.5+.5*Math.sin((pn-jam.t0)/1000*jam.hz*6.283))}
   back+=(Math.min(want,Math.max(0,filled-2))-back)*Math.min(1,dt*16);
   const g=M.damage*1.25*(opt.gate?Math.min(1,energy*1.3):1),E=energy*Math.min(1,M.damage*1.25),x=i=>Math.min(1,M[i]*g);
   const a=fb[flip],b=fb[flip^=1],m=P.main;
   gl.bindFramebuffer(gl.FRAMEBUFFER,b.f);gl.viewport(0,0,W,H);m.use();
   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D_ARRAY,arr);gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,a.t);
-  m.i('A',0);m.i('F',1);m.f('cur',head);m.f('back',back);m.f('ph',ph%6283);m.f('roll',roll);mag.forEach((q,i)=>m.f('m'+(i+1),q.x,q.y,q.z));m.f('fill',Math.max(1,filled-1));m.f('t',t);m.f('E',E);m.f('asp',asp);
+  m.i('A',0);m.i('F',1);m.f('cur',head);m.f('back',back);m.f('ph',sh[0]%6283);m.f('jag',M.jag);m.f('roll',roll);mag.forEach((q,i)=>m.f('m'+(i+1),...sh[i+1]));m.f('fill',Math.max(1,filled-1));m.f('t',t);m.f('E',E);m.f('asp',asp);
   m.f('smear',x('smear'));m.f('mosh',x('mosh'));m.f('drift',x('drift'));m.f('tear',Math.min(1,x('tear')*(.8+E*.6)));m.f('melt',x('melt'));m.f('rot',x('rot'));tri();
   gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,b.t);
   P.out.use();P.out.i('F',1);P.out.f('t',t);P.out.f('E',E);P.out.f('rot',x('rot'));tri();
