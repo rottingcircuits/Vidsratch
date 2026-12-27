@@ -1,2 +1,2 @@
 # Vidsratch
-Video wrecker 
+Video scratcher
