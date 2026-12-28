@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Video wrecker</title>
-<meta name="claude:search" content="Live analog glitch video instrument for streaming noise sets. Load a video and it bends, rolls, ghosts and stains like a broken VCR or a magnet on a CRT, driven by MIDI CCs, triggers and clock from a Kastle 2 FX Wizard. Full-screen picture with a hideable control panel. Other names: VJ tool, VHS glitch, MIDI video glitcher.">
+<meta name="claude:search" content="Live analog glitch video instrument for streaming noise sets. A clean background loop plays while separate clips, fitted to a monitor in the shot, bend, roll and tear like a broken VCR, driven by MIDI CCs, triggers and clock from a Kastle 2 FX Wizard. Other names: VJ tool, VHS glitch, video mapping, MIDI video glitcher.">
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Saira+Semi+Condensed:wght@400;600&display=swap');
 :root{color-scheme:dark;--bg:#140c0f;--ink:#efe6d6;--dim:#b9a69d;--line:#6b3a45;--hot:#f08a94}
@@ -10,10 +10,10 @@
 html,body{margin:0;height:100%;background:#000;color:var(--ink);font:16px/1.4 'Saira Semi Condensed','Avenir Next Condensed',sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none}
 [hidden]{display:none!important}
 #c{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:block}
-#v{position:fixed;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none}
+#v,#w{position:fixed;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style></head><body>
-<video id="v" muted playsinline loop preload="auto"></video>
+<video id="v" muted playsinline loop preload="auto"></video><video id="w" muted playsinline preload="auto"></video>
 <canvas id="c"></canvas>
 
 <style>
@@ -25,6 +25,7 @@ button,.f{font:inherit;color:var(--ink);background:#2c171d;border:1px solid var(
 button[aria-pressed=true]{background:var(--hot);color:#1d0b0f;border-color:var(--hot)}
 .main{background:var(--ink);color:#1d0b0f;border-color:var(--ink);font-weight:600}
 :focus-visible,.f:focus-within{outline:2px solid var(--hot);outline-offset:2px}
+#list{margin-top:8px}#list button:not(#clear){max-width:220px}#list span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #st{margin:8px 0 4px;color:var(--dim);font-size:15px}
 #k{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:0 24px}
 .k{display:grid;grid-template-columns:minmax(0,1fr) 76px;align-items:center;padding:4px 0}
@@ -42,38 +43,43 @@ button[aria-pressed=true]{background:var(--hot);color:#1d0b0f;border-color:var(-
 <div id="tip" hidden>Tap this corner to bring the controls back</div>
 <div id="p">
   <div class="bar"><h1>Video wrecker</h1>
-    <label class="f main">Load video<input id="file" type="file" accept="video/*"></label>
+    <label class="f main">Load background<input id="file" type="file" accept="video/*"></label>
+    <label class="f main">Add monitor clips<input id="clips" type="file" accept="video/*" multiple></label>
     <button id="con" class="main">Connect MIDI</button>
     <button id="hit">Hit</button>
     <button id="ghost" aria-pressed="true">Self-play</button>
     <button id="jump" aria-pressed="true">Jump in clip on hits</button>
+    <button id="turn" aria-pressed="true">Play clips in turn</button>
+    <button id="swap" aria-pressed="false">Change clip on hits</button>
     <button id="gate" aria-pressed="false">Clean between hits</button>
     <button id="scr" aria-pressed="true">Monitor only</button>
     <button id="mono" aria-pressed="true">Black and white</button>
     <button id="edit">Set screen corners</button>
     <button id="hide">Hide controls</button>
   </div>
-  <p id="st" role="status">Showing your screenshot. Load the video, then connect MIDI.</p>
+  <div class="bar" id="list" hidden></div>
+  <p id="st" role="status">Showing your screenshot. Load the background loop, add clips for the monitor, then connect MIDI.</p>
   <div id="k"></div>
 </div>
 
 <script>
 {
-const $=i=>document.getElementById(i),v=$('v'),c=$('c'),say=t=>$('st').textContent=t;
+const $=i=>document.getElementById(i),v=$('v'),w=$('w'),c=$('c'),say=t=>$('st').textContent=t;
 // id, Wizard knob, what it wrecks, default CC, start value
 const K=[
  ['stutter','TIME','jam: tape sticks and rocks',14,.4],
  ['smear','TIME MOD','tracking: smear, combing and snow',15,.35],
  ['mosh','FEEDBACK','echo: ghost trails that bend',16,.35],
  ['drift','FEEDBACK MOD','swirl: the trails turn and drift',17,.4],
- ['tear','AMOUNT','bend: the picture curves sideways',18,.6],
+ ['tear','AMOUNT','bend: the picture tears sideways',18,.6],
  ['melt','LFO','magnet: warps and stains the tube',22,.5],
  ['rot','LFO MOD','colour: phase drifts and overloads',23,.5],
  ['jag','Edge','fluid to jagged (touch)',null,.85],
  ['damage','Master','damage: scales everything (touch)',null,.8]];
 const M={},cc={},tgt={};let learn=null;
 K.forEach(([id,,,n,d])=>{M[id]=tgt[id]=d;cc[id]=n});
-let opt={ghost:true,jump:true,gate:false,scr:true,mono:true};
+let opt={ghost:true,jump:true,gate:false,scr:true,mono:true,turn:true,swap:false};
+let clips=[],ci=0,lastSwap=0;
 const Q0=[[.0828,.1412],[.4630,.1375],[.4677,.6931],[.0862,.6955]];   // glass corners as fractions of the frame: top left, top right, bottom right, bottom left
 let quad=Q0.map(p=>[...p]);
 try{const s=JSON.parse(localStorage.getItem('wrecker1'));if(s){K.forEach(([i])=>{if(s.v===2&&s.t&&isFinite(s.t[i]))M[i]=tgt[i]=+s.t[i];if(s.c&&i in s.c)cc[i]=s.c[i]});Object.assign(opt,s.o);if(Array.isArray(s.q)&&s.q.length===4&&s.q.flat().every(isFinite))quad=s.q}}catch(e){}
@@ -81,7 +87,10 @@ let sv;const save=()=>{clearTimeout(sv);sv=setTimeout(()=>{try{localStorage.setI
 $('k').innerHTML=K.map(([i,k,t])=>`<div class="k"><label for="s-${i}"><b>${k}</b> <span>${t}</span></label><input id="s-${i}" type="range" min="0" max="1" step=".001">${i==='damage'||i==='jag'?'':`<button id="l-${i}" aria-label="Learn CC for ${k}"></button>`}</div>`).join('');
 const label=()=>K.forEach(([i])=>{const b=$('l-'+i);if(b){b.textContent=learn===i?'Move it':'CC '+cc[i];b.setAttribute('aria-pressed',learn===i)}});
 K.forEach(([i])=>{const s=$('s-'+i);s.value=tgt[i];s.oninput=()=>{tgt[i]=+s.value;save()};const b=$('l-'+i);if(b)b.onclick=()=>{learn=learn===i?null:i;label()}});label();
-for(const o of ['ghost','jump','gate','scr','mono']){const b=$(o),d=()=>{b.setAttribute('aria-pressed',opt[o]);$('jump').hidden=opt.scr;$('edit').hidden=!opt.scr};d();b.onclick=()=>{opt[o]=!opt[o];d();save();if(o==='scr'&&P)size()}}
+const OPTS=['ghost','jump','gate','scr','mono','turn','swap'];
+function ui(){for(const o of OPTS)$(o).setAttribute('aria-pressed',opt[o]);$('edit').hidden=!opt.scr;$('jump').hidden=opt.scr&&!clips.length;$('turn').hidden=$('swap').hidden=clips.length<2;w.loop=clips.length<2||!opt.turn}
+for(const o of OPTS)$(o).onclick=()=>{opt[o]=!opt[o];ui();save();if(o==='scr'&&P)size()};
+ui();
 
 /* ---------- playback engine ---------- */
 const N=32,FPS=24;                       // about 1.3 s of recent frames kept on the GPU
@@ -94,7 +103,9 @@ function hit(force=1){
   if(R()<.35)roll=(R()<.5?-1:1);
   hold(160+R()*420,2+R()*9,2+R()*5);
   const now=performance.now();
-  if(opt.jump&&!opt.scr&&v.duration&&!v.seeking&&now-lastSeek>600){lastSeek=now;try{v.currentTime=R()*Math.max(0,v.duration-.3)}catch(e){}}
+  if(opt.swap&&clips.length>1&&now-lastSwap>2500){let n=Math.floor(R()*(clips.length-1));if(n>=ci)n++;playClip(n);return}
+  const j=opt.scr?(clips.length?w:null):v;                 // the background never jumps
+  if(opt.jump&&j&&j.duration&&!j.seeking&&now-lastSeek>600){lastSeek=now;try{j.currentTime=R()*Math.max(0,j.duration-.3)}catch(e){}}
 }
 function tick(){                          // 24 per quarter note
   ticks++;const s=M.stutter*Math.min(1,M.damage*1.25);
@@ -268,23 +279,26 @@ function size(){
   fb.forEach(f=>{gl.deleteTexture(f.t);gl.deleteFramebuffer(f.f)});
   fb=[0,1].map(()=>{const t=gl.createTexture(),f=gl.createFramebuffer();gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,t);gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,W,H);par(gl.TEXTURE_2D);gl.bindFramebuffer(gl.FRAMEBUFFER,f);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);gl.clearColor(0,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT);return{t,f}});
 }
-function init(){P={cap:prog(CAP),main:prog(MAIN),out:prog(OUT)};gl.bindVertexArray(gl.createVertexArray());vt=gl.createTexture();gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,vt);par(gl.TEXTURE_2D,gl.CLAMP_TO_EDGE);arr=null;af=null;fb=[];stillUp=have=false;size()}
+function init(){P={cap:prog(CAP),main:prog(MAIN),out:prog(OUT)};gl.bindVertexArray(gl.createVertexArray());vt=gl.createTexture();gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,vt);par(gl.TEXTURE_2D,gl.CLAMP_TO_EDGE);arr=null;af=null;fb=[];stillUp=have=false;ot=null;bgT=-1;size()}
 const tri=()=>gl.drawArrays(gl.TRIANGLES,0,3);
-let hasVid=false;
-function capture(t){
-  const live=hasVid&&v.readyState>=2;if(hasVid&&(!live||v.seeking))return;
-  gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,vt);
-  if(live){gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,v);va=v.videoWidth/v.videoHeight;have=true;stillUp=false}
-  else if(!stillUp&&still.complete&&still.naturalWidth){gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,still);va=16/9;have=stillUp=true}
-  if(opt.scr&&!have)return;
+let hasVid=false,ot=null,bgT=-1;
+const up=(tex,el)=>{gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,tex);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,el)};
+function background(){                    // clean loop, refreshed whenever it has a new frame
+  if(hasVid){if(v.readyState>=2&&!v.seeking&&v.currentTime!==bgT){bgT=v.currentTime;up(vt,v);va=v.videoWidth/v.videoHeight;have=true;stillUp=false}}
+  else if(!stillUp&&still.complete&&still.naturalWidth){up(vt,still);va=16/9;have=stillUp=true}
+}
+function capture(t){                      // feeds the tape: the monitor clip if there is one, otherwise the background
+  const clip=opt.scr&&clips.length>0;let tex=vt,a=va;
+  if(clip){if(w.readyState<2||w.seeking||!w.videoWidth)return;if(!ot){ot=gl.createTexture();gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,ot);par(gl.TEXTURE_2D,gl.CLAMP_TO_EDGE)}up(ot,w);tex=ot;a=w.videoWidth/w.videoHeight}
+  else if(!have||(hasVid&&v.seeking))return;
   if(filled)head=(head+1)%N;filled=Math.min(N,filled+1);caps++;
-  gl.bindTexture(gl.TEXTURE_2D,live||opt.scr?vt:null);
+  gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,tex);
   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D_ARRAY,null);
   gl.bindFramebuffer(gl.FRAMEBUFFER,af);gl.framebufferTextureLayer(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,arr,0,head);
-  gl.viewport(0,0,AW,AH);P.cap.use();P.cap.i('V',1);P.cap.f('scr',opt.scr?1:0);P.cap.m('H',HM);
-  P.cap.f('crop',Math.min(1,asp/va),Math.min(1,va/asp));P.cap.f('sig',live?0:1);P.cap.f('t',t);P.cap.f('asp',asp);tri();
+  gl.viewport(0,0,AW,AH);P.cap.use();P.cap.i('V',1);P.cap.f('scr',opt.scr&&!clip?1:0);P.cap.m('H',HM);
+  P.cap.f('crop',Math.min(1,asp/a),Math.min(1,a/asp));P.cap.f('sig',0);P.cap.f('t',t);P.cap.f('asp',asp);tri();
 }
-let prev=0,acc=0,gn=0,nextStep=0,sh=[0,[.3,.5,1],[.7,.5,1]];
+const ed=$('ed');let prev=0,acc=0,gn=0,nextStep=0,sh=[0,[.3,.5,1],[.7,.5,1]];
 function frame(now){
   requestAnimationFrame(frame);if(!P||gl.isContextLost())return;
   const dt=Math.min(.1,(now-prev)/1000)||0;prev=now;const t=(now/1000)%3600,pn=performance.now();
@@ -292,14 +306,15 @@ function frame(now){
   if(opt.ghost&&pn-seen>4000&&pn>gn){gn=pn+300+R()*2200;hit(R())}
   energy*=Math.exp(-dt*3.2);
   K.forEach(([i])=>M[i]+=(tgt[i]-M[i])*Math.min(1,dt*18));
+  background();
   if(now-lastCap>=1000/FPS-4){lastCap=now;capture(t)}
   phT+=dt*.35;phV+=((phT-ph)*(38+130*M.jag)-phV*(6.5+7*M.jag))*dt;ph+=phV*dt;
   for(const m of mag){m.vx+=((m.tx-m.x)*30-m.vx*5)*dt;m.vy+=((m.ty-m.y)*30-m.vy*5)*dt;m.x+=m.vx*dt;m.y+=m.vy*dt;m.z+=(m.tz-m.z)*Math.min(1,dt*5)}
   roll-=roll*Math.min(1,dt*3.4);if(Math.abs(roll)<.004)roll=0;
   if(pn>nextStep){nextStep=pn+M.jag*(45+R()*75);sh=[ph+(R()-.5)*.22*M.jag*(.3+energy),...mag.map(m=>[m.x,m.y,m.z])]}
-  let want=0;if(jam){if(pn>jam.end)jam=null;else want=caps-jam.at+jam.from+jam.len*(.5+.5*Math.sin((pn-jam.t0)/1000*jam.hz*6.283))}
+  let want=0;if(jam&&ed.hidden){if(pn>jam.end)jam=null;else want=caps-jam.at+jam.from+jam.len*(.5+.5*Math.sin((pn-jam.t0)/1000*jam.hz*6.283))}
   back+=(Math.min(want,Math.max(0,filled-2))-back)*Math.min(1,dt*16);
-  const g=M.damage*1.25*(opt.gate?Math.min(1,energy*1.3):1),E=energy*Math.min(1,M.damage*1.25),x=i=>Math.min(1,M[i]*g);
+  const g=(ed.hidden?1:0)*M.damage*1.25*(opt.gate?Math.min(1,energy*1.3):1),E=ed.hidden?energy*Math.min(1,M.damage*1.25):0,x=i=>Math.min(1,M[i]*g);
   const a=fb[flip],b=fb[flip^=1],m=P.main;
   gl.bindFramebuffer(gl.FRAMEBUFFER,b.f);gl.viewport(0,0,W,H);m.use();
   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D_ARRAY,arr);gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,a.t);
@@ -317,14 +332,30 @@ else{try{init()}catch(e){P=null;say('The picture failed to start: '+e.message)}
 let url;
 $('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;if(url)URL.revokeObjectURL(url);v.src=url=URL.createObjectURL(f);v.muted=true;say('Loading '+f.name);
   try{await v.play()}catch(x){say('The video did not start ('+x.name+'). Tap the picture once.')}};
-v.onloadeddata=()=>{hasVid=true;say(`Video loaded: ${v.videoWidth}×${v.videoHeight}, ${Math.round(v.duration)} seconds`)};
-v.onerror=()=>{hasVid=false;say('That video would not open. An H.264 MP4 is the safest format.')};
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&hasVid)v.play().catch(()=>{})});
-c.onpointerdown=()=>{hit(1);if(hasVid&&v.paused)v.play().catch(()=>{})};
+v.onloadeddata=()=>{hasVid=true;bgT=-1;say(`Background loaded: ${v.videoWidth}×${v.videoHeight}, ${Math.round(v.duration)} seconds`)};
+v.onerror=()=>{hasVid=false;stillUp=false;say('That video would not open. An H.264 MP4 is the safest format.')};
+function playClip(n){
+  if(!clips.length)return;ci=(n+clips.length)%clips.length;lastSwap=performance.now();energy=Math.max(energy,.7);shove(.6);   // the change is buried in a burst of damage
+  w.src=clips[ci].url;w.muted=true;w.play().catch(e=>{if(e.name!=='AbortError')say('The clip did not start. Tap the picture once.')});list();
+}
+function list(){
+  const L=$('list');L.hidden=!clips.length;L.textContent='';
+  clips.forEach((k,i)=>{const b=document.createElement('button'),n=document.createElement('span');n.textContent=(i+1)+'. '+k.name;b.append(n);b.setAttribute('aria-pressed',i===ci);b.onclick=()=>playClip(i);L.append(b)});
+  if(clips.length){const b=document.createElement('button');b.id='clear';b.textContent='Clear clips';b.onclick=()=>{clips.forEach(k=>URL.revokeObjectURL(k.url));clips=[];ci=0;w.pause();w.removeAttribute('src');w.load();list();say('Clips cleared. The glitches now use the background\'s own screen.')};L.append(b)}
+  ui();
+}
+$('clips').onchange=e=>{const fs=[...e.target.files];e.target.value='';if(!fs.length)return;const at=clips.length;
+  fs.forEach(f=>clips.push({name:f.name,url:URL.createObjectURL(f)}));playClip(at);
+  say(`${clips.length} monitor clip${clips.length>1?'s':''} ready. Use Set screen corners to fit them to the glass.`)};
+w.onended=()=>playClip(ci+1);
+w.onerror=()=>{if(!w.getAttribute('src')||!clips[ci])return;const k=clips.splice(ci,1)[0];URL.revokeObjectURL(k.url);list();if(clips.length)playClip(ci);say(k.name+' would not open, so it was removed. An H.264 MP4 is the safest format.')};
+const wake=()=>{if(hasVid&&v.paused)v.play().catch(()=>{});if(clips.length&&w.paused)w.play().catch(()=>{})};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)wake()});
+c.onpointerdown=()=>{hit(1);wake()};
 $('hit').onclick=()=>hit(1);
 const toPx=([x,y])=>{const [a,b]=fitv();return[((x-.5)/a+.5)*innerWidth,((y-.5)/b+.5)*innerHeight]};
 function drawEd(k=-1){const p=quad.map(toPx);$('poly').setAttribute('points',p.join(' '));$('dots').innerHTML=p.map(([x,y],i)=>`<circle cx="${x}" cy="${y}" r="${i===k?16:9}" fill="none" stroke="#efe6d6" stroke-width="2"/>`).join('')}
-let drag=null;const ed=$('ed'),okQuad=q=>q.every((p,i)=>{const a=q[(i+1)%4],b=q[(i+2)%4];return(a[0]-p[0])*(b[1]-a[1])-(a[1]-p[1])*(b[0]-a[0])>.002});
+let drag=null;const okQuad=q=>q.every((p,i)=>{const a=q[(i+1)%4],b=q[(i+2)%4];return(a[0]-p[0])*(b[1]-a[1])-(a[1]-p[1])*(b[0]-a[0])>.002});
 ed.onpointerdown=e=>{if(e.target.closest('.bar'))return;ed.setPointerCapture(e.pointerId);const d=quad.map(toPx).map(([x,y])=>Math.hypot(x-e.clientX,y-e.clientY)),k=d.indexOf(Math.min(...d));drag={k,x:e.clientX,y:e.clientY,q:[...quad[k]]};drawEd(k)};
 ed.onpointermove=e=>{if(!drag)return;const [a,b]=fitv(),n=quad.map(p=>[...p]);n[drag.k]=[Math.min(1,Math.max(0,drag.q[0]+(e.clientX-drag.x)/innerWidth*a*.4)),Math.min(1,Math.max(0,drag.q[1]+(e.clientY-drag.y)/innerHeight*b*.4))];if(okQuad(n)){quad=n;warp();drawEd(drag.k)}};
 ed.onpointerup=ed.onpointercancel=()=>{drag=null;drawEd()};
