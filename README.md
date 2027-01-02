@@ -1,4 +1,4 @@
 # Vidsratch
 Video scratcher
 
-https://rottingcircuits.github.io/Vidsratch
+https://rottingcircuits.github.io/VidSC4TV
