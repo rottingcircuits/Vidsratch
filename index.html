@@ -25,13 +25,12 @@ button,.f{font:inherit;color:var(--ink);background:#2c171d;border:1px solid var(
 button[aria-pressed=true]{background:var(--hot);color:#1d0b0f;border-color:var(--hot)}
 .main{background:var(--ink);color:#1d0b0f;border-color:var(--ink);font-weight:600}
 :focus-visible,.f:focus-within{outline:2px solid var(--hot);outline-offset:2px}
-#list{margin-top:8px}#list button:not(#clear){max-width:220px}#list span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#banks,#list{margin-top:8px}#banks button small{margin-left:8px;opacity:.75;font-size:14px}#list .slot{flex:1 1 130px;max-width:240px}#list span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#list .none{border-style:dashed;color:var(--dim)}
 #st{margin:8px 0 4px;color:var(--dim);font-size:15px}
 #k{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:0 24px}
 .k{display:grid;grid-template-columns:minmax(0,1fr) 76px;align-items:center;padding:4px 0}
 .k label{font-size:15px}.k label b{font-weight:600}.k label span{color:var(--dim)}
 .k input{width:100%;height:44px;accent-color:var(--hot);margin:0}
-.k:has(#s-damage),.k:has(#s-jag){grid-template-columns:minmax(0,1fr)}
 .k button{grid-row:1/3;grid-column:2;margin-left:10px;padding:4px;justify-content:center;font-size:14px}
 #tip{position:fixed;top:calc(12px + env(safe-area-inset-top));right:12px;background:#140c0fe6;padding:8px 12px}
 #ed{position:fixed;inset:0;touch-action:none}#ed svg{position:absolute;inset:0}#ed .bar{position:absolute;left:0;right:0;bottom:0;background:#140c0fe6;padding:12px 16px calc(12px + env(safe-area-inset-bottom))}#ed .bar span{flex:1 1 240px}
@@ -44,7 +43,7 @@ button[aria-pressed=true]{background:var(--hot);color:#1d0b0f;border-color:var(-
 <div id="p">
   <div class="bar"><h1>Video wrecker</h1>
     <label class="f main">Load background<input id="file" type="file" accept="video/*"></label>
-    <label class="f main">Add monitor clips<input id="clips" type="file" accept="video/*" multiple></label>
+    <label class="f main">Add clips to bank<input id="clips" type="file" accept="video/*" multiple></label>
     <button id="con" class="main">Connect MIDI</button>
     <button id="hit">Hit</button>
     <button id="ghost" aria-pressed="true">Self-play</button>
@@ -57,8 +56,9 @@ button[aria-pressed=true]{background:var(--hot);color:#1d0b0f;border-color:var(-
     <button id="edit">Set screen corners</button>
     <button id="hide">Hide controls</button>
   </div>
-  <div class="bar" id="list" hidden></div>
-  <p id="st" role="status">Showing your screenshot. Load the background loop, add clips for the monitor, then connect MIDI.</p>
+  <div class="bar" id="banks"></div>
+  <div class="bar" id="list"></div>
+  <p id="st" role="status">Showing your screenshot. Load the background loop, fill the banks with clips, then connect MIDI.</p>
   <div id="k"></div>
 </div>
 
@@ -74,19 +74,22 @@ const K=[
  ['tear','AMOUNT','bend: the picture tears sideways',18,.6],
  ['melt','LFO','magnet: warps and stains the tube',22,.5],
  ['rot','LFO MOD','colour: phase drifts and overloads',23,.5],
- ['jag','Edge','fluid to jagged (touch)',null,.85],
- ['damage','Master','damage: scales everything (touch)',null,.8]];
-const M={},cc={},tgt={};let learn=null;
+ ['jag','Edge','fluid to jagged',null,.85],
+ ['damage','Master','damage: scales everything',null,.8]];
+const M={},cc={},tgt={};let learn=null,moved={};
 K.forEach(([id,,,n,d])=>{M[id]=tgt[id]=d;cc[id]=n});
 let opt={ghost:true,jump:true,gate:false,scr:true,mono:true,turn:true,swap:false};
-let clips=[],ci=0,lastSwap=0;
+const NB=8,NS=5,banks=Array.from({length:NB},()=>[]),lastIn=Array(NB).fill(0);
+let pb=0,eb=0,clips=banks[0],ci=0,lastSwap=0;             // pb: bank playing, eb: bank shown for loading
+let map={bank:null,clip:null};                            // knobs that pick the bank and the clip: {d: device, ch, n}
 const Q0=[[.0828,.1412],[.4630,.1375],[.4677,.6931],[.0862,.6955]];   // glass corners as fractions of the frame: top left, top right, bottom right, bottom left
 let quad=Q0.map(p=>[...p]);
-try{const s=JSON.parse(localStorage.getItem('wrecker1'));if(s){K.forEach(([i])=>{if(s.v===2&&s.t&&isFinite(s.t[i]))M[i]=tgt[i]=+s.t[i];if(s.c&&i in s.c)cc[i]=s.c[i]});Object.assign(opt,s.o);if(Array.isArray(s.q)&&s.q.length===4&&s.q.flat().every(isFinite))quad=s.q}}catch(e){}
-let sv;const save=()=>{clearTimeout(sv);sv=setTimeout(()=>{try{localStorage.setItem('wrecker1',JSON.stringify({v:2,t:tgt,c:cc,o:opt,q:quad}))}catch(e){}},500)};
-$('k').innerHTML=K.map(([i,k,t])=>`<div class="k"><label for="s-${i}"><b>${k}</b> <span>${t}</span></label><input id="s-${i}" type="range" min="0" max="1" step=".001">${i==='damage'||i==='jag'?'':`<button id="l-${i}" aria-label="Learn CC for ${k}"></button>`}</div>`).join('');
-const label=()=>K.forEach(([i])=>{const b=$('l-'+i);if(b){b.textContent=learn===i?'Move it':'CC '+cc[i];b.setAttribute('aria-pressed',learn===i)}});
-K.forEach(([i])=>{const s=$('s-'+i);s.value=tgt[i];s.oninput=()=>{tgt[i]=+s.value;save()};const b=$('l-'+i);if(b)b.onclick=()=>{learn=learn===i?null:i;label()}});label();
+try{const s=JSON.parse(localStorage.getItem('wrecker1'));if(s){K.forEach(([i])=>{if(s.v===2&&s.t&&isFinite(s.t[i]))M[i]=tgt[i]=+s.t[i];if(s.c&&i in s.c)cc[i]=s.c[i]});Object.assign(opt,s.o);if(Array.isArray(s.q)&&s.q.length===4&&s.q.flat().every(isFinite))quad=s.q;if(s.m)Object.assign(map,s.m)}}catch(e){}
+let sv;const save=()=>{clearTimeout(sv);sv=setTimeout(()=>{try{localStorage.setItem('wrecker1',JSON.stringify({v:2,t:tgt,c:cc,o:opt,q:quad,m:map}))}catch(e){}},500)};
+$('k').innerHTML=K.map(([i,k,t])=>`<div class="k"><label for="s-${i}"><b>${k}</b> <span>${t}</span></label><input id="s-${i}" type="range" min="0" max="1" step=".001">${`<button id="l-${i}" aria-label="Learn CC for ${k}"></button>`}</div>`).join('');
+const ccName=m=>m==null?'Learn':typeof m==='object'?'PO '+m.n:'CC '+m;
+const label=()=>K.forEach(([i])=>{const b=$('l-'+i);if(b){b.textContent=learn===i?'Move it':ccName(cc[i]);b.setAttribute('aria-pressed',learn===i)}});
+K.forEach(([i])=>{const s=$('s-'+i);s.value=tgt[i];s.oninput=()=>{tgt[i]=+s.value;save()};const b=$('l-'+i);if(b)b.onclick=()=>{learn=learn===i?null:i;moved={};label();if(typeof drawBanks==='function')drawBanks()}});label();
 const OPTS=['ghost','jump','gate','scr','mono','turn','swap'];
 function ui(){for(const o of OPTS)$(o).setAttribute('aria-pressed',opt[o]);$('edit').hidden=!opt.scr;$('jump').hidden=opt.scr&&!clips.length;$('turn').hidden=$('swap').hidden=clips.length<2;w.loop=clips.length<2||!opt.turn}
 for(const o of OPTS)$(o).onclick=()=>{opt[o]=!opt[o];ui();save();if(o==='scr'&&P)size()};
@@ -119,22 +122,43 @@ function clock(){const n=performance.now();if(n-lastClock>400)ctimes=[];lastCloc
 
 /* ---------- MIDI ---------- */
 let seen=0,lastSay=0;
-function onCC(n,val){
-  if(learn){if(n===1)return;K.forEach(([i])=>{if(cc[i]===n)cc[i]=cc[learn]});cc[learn]=n;learn=null;label();save()}
-  if(n===1)hit(val/127);
-  for(const [i] of K)if(cc[i]===n){const x=val/127;energy=Math.min(1,energy+Math.abs(x-tgt[i])*.6);tgt[i]=x;$('s-'+i).value=x;save()}
+let inputs=1;
+// The bank controller is recognised by device, so its CC numbers can match the Wizard's without touching the glitches.
+const isDeck=d=>/grid|intech|po-?16/i.test(d)||(inputs>1&&!/kastle|bastl|wizard/i.test(d)&&[map.bank,map.clip].some(m=>m&&m.d===d));
+const same=(m,d,ch,n)=>m!=null&&(typeof m==='object'?m.d===d&&m.ch===ch&&m.n===n:m===n&&!isDeck(d));
+let deckHere=false;
+function onCC(d,ch,n,val){
+  const deck=isDeck(d),pick=learn==='bank'||learn==='clip';
+  if(learn){
+    if(n===1&&!deck||pick&&deckHere&&!deck)return;
+    const k=d+ch+':'+n;if(!(k in moved))moved[k]=val;if(Math.abs(val-moved[k])<8)return;   // ignore jitter: it has to be a real turn
+    if(pick){for(const o of ['bank','clip'])if(o!==learn&&same(map[o],d,ch,n))map[o]=null;map[learn]={d,ch,n};kn[learn].p=-1;say(`${learn==='bank'?'Bank':'Clip'} knob set: ${d}, CC ${n}`)}
+    else{K.forEach(([i])=>{if(i!==learn&&same(cc[i],d,ch,n))cc[i]=cc[learn]});cc[learn]=deck?{d,ch,n}:n}
+    learn=null;label();drawBanks();save();return;
+  }
+  for(const o of ['bank','clip'])if(same(map[o],d,ch,n)){knob(o,val);return}
+  if(n===1&&!deck)hit(val/127);
+  for(const [i] of K)if(same(cc[i],d,ch,n)){const x=val/127;energy=Math.min(1,energy+Math.abs(x-tgt[i])*.6);tgt[i]=x;$('s-'+i).value=x;save()}
 }
-function midi(e){
-  const d=e.data;let i=0;
+// A knob is split evenly between the banks that hold clips. It waits until the knob rests, so sweeping past a bank doesn't play it.
+const kn={bank:{p:-1,n:0,tm:0},clip:{p:-1,n:0,tm:0}};
+function knob(k,val){
+  const on=()=>k==='bank'?banks.map((b,i)=>i).filter(i=>banks[i].length):clips.map((c,i)=>i),n=on().length,o=kn[k];if(!n)return;
+  const z=128/n;if(o.n===n&&o.p>=0&&val>=o.p*z-2&&val<(o.p+1)*z+2)return;
+  o.n=n;o.p=Math.min(n-1,Math.floor(val/z));clearTimeout(o.tm);
+  o.tm=setTimeout(()=>{const t=on()[o.p];if(t===undefined)return;if(k==='bank')setBank(t);else if(t!==ci)playClip(t)},k==='bank'?140:90);
+}
+function midi(e,dev='MIDI'){
+  const d=e.data,deck=isDeck(dev);let i=0;
   while(i<d.length){const s=d[i];
-    if(s===248){clock();i++}
-    else if(s===250){ticks=0;i++}
+    if(s===248){if(!deck)clock();i++}
+    else if(s===250){if(!deck)ticks=0;i++}
     else if(s>=240||s<128)i++;
     else{const t=s&240,a=d[i+1],b=d[i+2];
-      if(t===176){onCC(a,b);const n=performance.now();if(n-lastSay>120){lastSay=n;say(`Receiving: channel ${(s&15)+1}, CC ${a}, value ${b}`)}}
-      if(t===144&&b)hit(b/127);
+      if(t===176){const was=learn;onCC(dev,(s&15)+1,a,b);const n=performance.now();if(!was&&n-lastSay>120){lastSay=n;say(`${dev}: channel ${(s&15)+1}, CC ${a}, value ${b}`)}}
+      if(t===144&&b&&!deck)hit(b/127);
       i+=(t===192||t===208)?2:3}
-    seen=performance.now();
+    if(!deck)seen=performance.now();
   }
 }
 let access=null;
@@ -142,8 +166,9 @@ async function connect(){
   if(!navigator.requestMIDIAccess){say('This browser has no Web MIDI. On iPad, open this page in MIDIWeb Browser.');return}
   try{
     access=access||await navigator.requestMIDIAccess();
-    const bind=()=>{const n=[];access.inputs.forEach(i=>{i.onmidimessage=midi;n.push(i.name||'MIDI input')});
-      say(n.length?'Listening to '+n.join(', ')+'. Turn a knob to check.':'MIDI is on, but no device is showing. Check the USB cable carries data.')};
+    const bind=()=>{const n=[],count={};access.inputs.forEach(i=>{let d=(i.name||'MIDI input').trim();if(i.manufacturer&&!d.includes(i.manufacturer))d=i.manufacturer+' '+d;count[d]=(count[d]||0)+1;if(count[d]>1)d+=' '+count[d];i.onmidimessage=e=>midi(e,d);n.push(d)});
+      inputs=n.length;deckHere=n.some(isDeck);
+      say(n.length?'Listening to '+n.join(' and ')+'. Turn a knob on each to check.':'MIDI is on, but no device is showing. Check the USB cable carries data.')};
     access.onstatechange=bind;bind();
   }catch(e){access=null;say('MIDI was blocked here ('+e.name+'). Allow it, or open the saved HTML file from your own web address.')}
 }
@@ -330,25 +355,58 @@ else{try{init()}catch(e){P=null;say('The picture failed to start: '+e.message)}
 
 /* ---------- controls ---------- */
 let url;
-$('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;if(url)URL.revokeObjectURL(url);v.src=url=URL.createObjectURL(f);v.muted=true;say('Loading '+f.name);
+$('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;if(url)URL.revokeObjectURL(url);v.src=url=URL.createObjectURL(f);v.muted=true;say('Loading '+f.name);store('put',f,'bg');
   try{await v.play()}catch(x){say('The video did not start ('+x.name+'). Tap the picture once.')}};
 v.onloadeddata=()=>{hasVid=true;bgT=-1;say(`Background loaded: ${v.videoWidth}×${v.videoHeight}, ${Math.round(v.duration)} seconds`)};
 v.onerror=()=>{hasVid=false;stillUp=false;say('That video would not open. An H.264 MP4 is the safest format.')};
 function playClip(n){
-  if(!clips.length)return;ci=(n+clips.length)%clips.length;lastSwap=performance.now();energy=Math.max(energy,.7);shove(.6);   // the change is buried in a burst of damage
-  w.src=clips[ci].url;w.muted=true;w.play().catch(e=>{if(e.name!=='AbortError')say('The clip did not start. Tap the picture once.')});list();
+  const L=clips.length;if(!L)return;n=(n+L)%L;let g=0;while(clips[n].bad&&g++<L)n=(n+1)%L;if(clips[n].bad){say('None of the clips in this bank will open.');drawBanks();return}
+  ci=lastIn[pb]=n;lastSwap=performance.now();energy=Math.max(energy,.7);shove(.6);   // the change is buried in a burst of damage
+  w.src=clips[ci].url;w.muted=true;w.play().catch(e=>{if(e.name==='NotAllowedError')say('The clip is waiting. Tap the picture once.')});drawBanks();
 }
-function list(){
-  const L=$('list');L.hidden=!clips.length;L.textContent='';
-  clips.forEach((k,i)=>{const b=document.createElement('button'),n=document.createElement('span');n.textContent=(i+1)+'. '+k.name;b.append(n);b.setAttribute('aria-pressed',i===ci);b.onclick=()=>playClip(i);L.append(b)});
-  if(clips.length){const b=document.createElement('button');b.id='clear';b.textContent='Clear clips';b.onclick=()=>{clips.forEach(k=>URL.revokeObjectURL(k.url));clips=[];ci=0;w.pause();w.removeAttribute('src');w.load();list();say('Clips cleared. The glitches now use the background\'s own screen.')};L.append(b)}
+function setBank(b){                      // each bank comes back on the clip it was last playing
+  eb=b;if(!banks[b].length||b===pb&&w.getAttribute('src')){drawBanks();return}
+  pb=b;clips=banks[b];roll=R()<.5?-1:1;playClip(Math.min(lastIn[b],clips.length-1));
+}
+const btn=(t,fn,on)=>{const b=document.createElement('button'),n=document.createElement('span');n.textContent=t;b.append(n);if(on!==undefined)b.setAttribute('aria-pressed',on);b.onclick=fn;return b};
+let sure=0;
+function drawBanks(){
+  const B=$('banks'),L=$('list');B.textContent=L.textContent='';
+  banks.forEach((k,i)=>{const b=btn('Bank '+(i+1),()=>{sure=0;setBank(i)},i===pb&&k.length>0),c=document.createElement('small');c.textContent=k.length+'/'+NS;b.append(c);if(i===eb)b.style.borderColor='var(--ink)';B.append(b)});
+  for(const o of ['bank','clip'])B.append(btn(learn===o?'Turn a knob now':(o==='bank'?'Bank':'Clip')+' knob: '+(map[o]?'CC '+map[o].n:'learn'),()=>{learn=learn===o?null:o;moved={};label();drawBanks()},learn===o));
+  for(let i=0;i<NS;i++){const k=banks[eb][i],b=k?btn((i+1)+'. '+k.name+(k.bad?' (won\'t open)':''),()=>{k.bad=false;if(pb!==eb){pb=eb;clips=banks[eb]}playClip(i)},eb===pb&&i===ci):btn((i+1)+'. empty',()=>$('clips').click());b.className=k?'slot':'slot none';L.append(b)}
+  if(banks[eb].length)L.append(btn(sure===eb+1?'Tap again to clear bank '+(eb+1):'Clear bank',()=>{if(sure!==eb+1){sure=eb+1;drawBanks();return}sure=0;clearBank(eb)}));
   ui();
 }
-$('clips').onchange=e=>{const fs=[...e.target.files];e.target.value='';if(!fs.length)return;const at=clips.length;
-  fs.forEach(f=>clips.push({name:f.name,url:URL.createObjectURL(f)}));playClip(at);
-  say(`${clips.length} monitor clip${clips.length>1?'s':''} ready. Use Set screen corners to fit them to the glass.`)};
+function clearBank(b){
+  banks[b].forEach(k=>{URL.revokeObjectURL(k.url);store('delete',k.id)});banks[b].length=0;lastIn[b]=0;layout();
+  if(b===pb){const n=banks.findIndex(k=>k.length);w.pause();w.removeAttribute('src');w.load();ci=0;if(n>=0){setBank(n);eb=b}}
+  drawBanks();say('Bank '+(b+1)+' cleared.');
+}
+// clips and background are kept in this browser, so a reload brings them back
+const db=new Promise(ok=>{try{const q=indexedDB.open('wrecker',1);q.onupgradeneeded=()=>q.result.createObjectStore('f');q.onsuccess=()=>ok(q.result);q.onerror=q.onblocked=()=>ok(null)}catch(e){ok(null)}});
+navigator.storage?.persist?.().catch(()=>{});
+async function store(op,...a){const d=await db;if(!d)return null;return new Promise(ok=>{try{const t=d.transaction('f',op==='get'?'readonly':'readwrite'),q=t.objectStore('f')[op](...a);t.oncomplete=()=>ok(op==='get'?q.result??null:true);t.onerror=t.onabort=()=>ok(null)}catch(e){ok(null)}})}
+const layout=()=>store('put',banks.map(b=>b.map(k=>({id:k.id,name:k.name}))),'layout');
+const restored=(async()=>{
+  const L=await store('get','layout');let n=0;if(Array.isArray(L)&&L.flat().length)say('Bringing back your clips…');
+  if(Array.isArray(L))for(let b=0;b<NB;b++)for(const k of L[b]||[]){const f=await store('get',k.id);if(f&&banks[b].length<NS){banks[b].push({id:k.id,name:k.name,url:URL.createObjectURL(f)});n++}}
+  const bg=await store('get','bg');if(bg&&!v.getAttribute('src')){v.src=url=URL.createObjectURL(bg);v.play().catch(()=>{})}
+  const b=banks.findIndex(k=>k.length),was=eb;if(b>=0)setBank(banks[eb].length?eb:b);if(was)eb=was;drawBanks();
+  if(n)say(`Brought back ${n} clip${n>1?'s':''}${bg?' and the background':''} from last time. Connect MIDI to start.`);
+})();
+$('clips').onchange=async e=>{
+  const fs=[...e.target.files].sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));e.target.value='';if(!fs.length)return;await restored;
+  const first=!clips.length,add=[];let b=eb;
+  for(const f of fs){while(b<NB&&banks[b].length>=NS)b++;if(b>=NB)break;const k={id:'c'+Date.now().toString(36)+R().toString(36).slice(2,8),name:f.name,url:URL.createObjectURL(f)};banks[b].push(k);add.push([k,f])}
+  const to=banks.findIndex(k=>add.length&&k.includes(add[0][0]));
+  if(to>=0&&(first||to===pb&&!w.getAttribute('src')))setBank(to);else drawBanks();
+  const left=fs.length-add.length,msg=`${add.length} clip${add.length===1?'':'s'} added${b>to&&to>=0?', running on into bank '+(Math.min(b,NB-1)+1):''}.${left?` ${left} did not fit.`:''}`;
+  say(msg+' Saving…');let ok=true;for(const [k,f] of add)ok=await store('put',f,k.id)&&ok;ok=await layout()&&ok;
+  say(msg+(ok?' Saved for next time.':' They play now, but there was no room to save them for next time.'));
+};
 w.onended=()=>playClip(ci+1);
-w.onerror=()=>{if(!w.getAttribute('src')||!clips[ci])return;const k=clips.splice(ci,1)[0];URL.revokeObjectURL(k.url);list();if(clips.length)playClip(ci);say(k.name+' would not open, so it was removed. An H.264 MP4 is the safest format.')};
+w.onerror=()=>{const k=clips[ci];if(!w.getAttribute('src')||!k)return;k.bad=true;say(k.name+' would not open, so it is being skipped. An H.264 MP4 is the safest format.');playClip(ci+1)};
 const wake=()=>{if(hasVid&&v.paused)v.play().catch(()=>{});if(clips.length&&w.paused)w.play().catch(()=>{})};
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)wake()});
 c.onpointerdown=()=>{hit(1);wake()};
@@ -367,5 +425,6 @@ let tt;const panel=s=>{$('p').hidden=!s;$('corner').hidden=s;$('tip').hidden=s;c
 $('hide').onclick=()=>{panel(false);try{navigator.wakeLock?.request('screen').catch(()=>{})}catch(e){}};
 $('corner').onclick=()=>panel(true);
 addEventListener('keydown',e=>{if(e.key==='h')panel($('p').hidden);if(e.key===' '&&!/BUTTON|INPUT/.test(e.target.tagName)){e.preventDefault();hit(1)}});
+drawBanks();
 }
 </script></body></html>
